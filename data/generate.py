@@ -43,8 +43,20 @@ def _row(account_id, date, amount, holder, category, reference=""):
     }
 
 
+INCOME_CATEGORIES = {"salary", "pension", "cash_deposit", "transfer_in"}
+
+
 def _salaries(tx: pd.DataFrame) -> pd.DataFrame:
-    return tx[(tx["category"] == "salary") & (tx["holder"] == "victim")]
+    """The account's main income each month: its largest incoming payment.
+
+    Berka rarely labels salary explicitly, so the biggest monthly credit from an
+    income-like category stands in for it, and is treated as the victim's income.
+    """
+    income = tx[tx["category"].isin(INCOME_CATEGORIES) & (tx["amount"] > 0)]
+    if income.empty:
+        return income
+    month = income["date"].dt.to_period("M")
+    return income.loc[income.groupby(month)["amount"].idxmax()]
 
 
 def joint_draining(tx, rng, strength):
@@ -135,10 +147,13 @@ def inject(tx: pd.DataFrame, share: float = 0.08, seed: int = 42) -> tuple[pd.Da
         acc = tx[tx["account_id"] == a]
         if pattern == "financial_restriction":
             add, idx = financial_restriction(acc, rng, strength)
-            new_rows += add
-            drop_idx += list(idx)
+            idx = list(idx)
         else:
-            new_rows += INJECTORS[pattern](acc, rng, strength)
+            add, idx = INJECTORS[pattern](acc, rng, strength), []
+        if not add and not idx:
+            continue  # nothing could be injected, so the account stays labelled "none"
+        new_rows += add
+        drop_idx += idx
         labels[a] = (pattern, round(strength, 2))
 
     out = pd.concat([tx.drop(index=drop_idx), pd.DataFrame(new_rows)], ignore_index=True)
